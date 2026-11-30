@@ -25,7 +25,9 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
 import java.util.TreeMap;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -38,16 +40,23 @@ public class PunchService {
     private final PunchRepository repository;
     private final ObjectMapper json;
     private final Clock clock;
+    private final boolean geofenceEnabled;
 
     @Autowired
-    public PunchService(PunchRepository repository, ObjectMapper json) {
-        this(repository, json, Clock.system(BRASILIA));
+    public PunchService(PunchRepository repository, ObjectMapper json,
+            @Value("${punch.geofence.enabled}") boolean geofenceEnabled) {
+        this(repository, json, Clock.system(BRASILIA), geofenceEnabled);
     }
 
-    PunchService(PunchRepository repository, ObjectMapper json, Clock clock) {
+    PunchService(PunchRepository repository, ObjectMapper json, Clock clock, boolean geofenceEnabled) {
         this.repository = repository;
         this.json = json;
         this.clock = clock.withZone(BRASILIA);
+        this.geofenceEnabled = geofenceEnabled;
+        if (!geofenceEnabled) {
+            LoggerFactory.getLogger(PunchService.class).warn(
+                    "Cerca geografica DESATIVADA (punch.geofence.enabled=false): ponto aceito sem checar raio nem precisao do GPS");
+        }
     }
 
     private long employeeId(PunchRequest request) {
@@ -95,7 +104,7 @@ public class PunchService {
         if (employee == null) throw notFound("Funcionário não encontrado");
         if (!employee.ativo()) throw forbidden("Funcionário inativo");
         if (reading.size() != 4 || !reading.get(2).isNumber() || !Double.isFinite(reading.get(2).doubleValue())
-                || reading.get(2).doubleValue() <= 0 || reading.get(2).doubleValue() > 100
+                || (geofenceEnabled && (reading.get(2).doubleValue() <= 0 || reading.get(2).doubleValue() > 100))
                 || !reading.get(3).isIntegralNumber() || !reading.get(3).canConvertToLong()
                 || reading.get(3).longValue() <= 0 || reading.get(3).longValue() > MAX_SAFE_INTEGER) {
             throw badRequest("Leitura GPS exige precisão maior que zero e de até 100 metros, com timestamp em milissegundos.");
@@ -155,7 +164,7 @@ public class PunchService {
                 + Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
         a = Math.min(1, Math.max(0, a));
         double meters = 6371000 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-        if (meters + accuracy > location.radius()) {
+        if (geofenceEnabled && meters + accuracy > location.radius()) {
             throw forbidden("A localização e sua margem de precisão devem estar dentro da área permitida da escola.");
         }
         return new BigDecimal(meters).setScale(2, RoundingMode.HALF_UP).doubleValue();
