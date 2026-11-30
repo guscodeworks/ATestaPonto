@@ -45,7 +45,7 @@ class PunchServiceTest {
         when(repository.location(7)).thenReturn(new Location(BigDecimal.ZERO, BigDecimal.ZERO, 100));
         when(repository.day(eq(7L), any(), anyBoolean())).thenReturn(List.of());
         when(repository.insert(eq(7L), any(), anyString(), anyString())).thenReturn(9L);
-        service = new PunchService(repository, json, clock);
+        service = new PunchService(repository, json, clock, true);
     }
 
     private PunchRequest request(Instant gps) {
@@ -204,7 +204,7 @@ class PunchServiceTest {
         "2026-11-03T03:00:00Z,2026-11-03,2026-11-03 00:00:00"})
     void utcClockStillUsesBrasiliaDateAndTime(String instant, LocalDate date, String timestamp) {
         var now = Instant.parse(instant);
-        var service = new PunchService(repository, json, Clock.fixed(now, ZoneOffset.UTC));
+        var service = new PunchService(repository, json, Clock.fixed(now, ZoneOffset.UTC), true);
         var request = new PunchRequest(LongNode.valueOf(5), KEY, request(now).leitura_json(), null, Instant.EPOCH);
         service.register(request);
         verify(repository).activeLink(5, date, true);
@@ -219,7 +219,7 @@ class PunchServiceTest {
     })
     void todayAndRegistrationSelectLinkForSameFixedBrasiliaDate(String instant, LocalDate date) {
         var now = Instant.parse(instant);
-        var service = new PunchService(repository, json, Clock.fixed(now, ZoneOffset.UTC));
+        var service = new PunchService(repository, json, Clock.fixed(now, ZoneOffset.UTC), true);
         when(repository.dashboard(5, date)).thenReturn(new Dashboard("Teste", true, "PROFESSOR",
                 "00:00:00", "04:00:00", "05:00:00", "09:00:00"));
         when(repository.activeLink(5, date, false)).thenReturn(7L);
@@ -245,7 +245,7 @@ class PunchServiceTest {
     })
     void todayUsesCurrentDateAtLinkStartAndEndEvenWithReference(
             String instant, LocalDate date, LocalDate validDate, boolean available) {
-        var service = new PunchService(repository, json, Clock.fixed(Instant.parse(instant), ZoneOffset.UTC));
+        var service = new PunchService(repository, json, Clock.fixed(Instant.parse(instant), ZoneOffset.UTC), true);
         when(repository.dashboard(5, date)).thenReturn(new Dashboard("Teste", true, "PROFESSOR",
                 "00:00:00", "04:00:00", "05:00:00", "09:00:00"));
         when(repository.activeLink(5, validDate, false)).thenReturn(7L);
@@ -271,7 +271,7 @@ class PunchServiceTest {
 
     @Test
     void todayReferenceChangesPunchDateButNotCurrentLinkDate() {
-        var service = new PunchService(repository, json, Clock.fixed(BEFORE_MIDNIGHT, ZoneOffset.UTC));
+        var service = new PunchService(repository, json, Clock.fixed(BEFORE_MIDNIGHT, ZoneOffset.UTC), true);
         when(repository.dashboard(5, DATE)).thenReturn(new Dashboard("Teste", true, "PROFESSOR",
                 "00:00:00", "04:00:00", "05:00:00", "09:00:00"));
         when(repository.activeLink(5, DATE, false)).thenReturn(7L);
@@ -304,6 +304,31 @@ class PunchServiceTest {
         assertRejected(403, request(BEFORE_MIDNIGHT));
     }
 
+    // Latitude 1 fica a ~111 km da escola em (0,0).
+    private PunchRequest reading(String values) {
+        return new PunchRequest(LongNode.valueOf(5), KEY, "[" + values + "," + BEFORE_MIDNIGHT.toEpochMilli() + "]", null, null);
+    }
+
+    @Test
+    void enabledGeofenceRejectsFarReading() {
+        assertRejected(403, reading("1,0,10"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"1,0,10", "0,0,5000"})
+    void disabledGeofenceRegistersFarOrImpreciseReading(String values) {
+        var service = new PunchService(repository, json, clock, false);
+        assertFalse(service.register(reading(values)).replayed());
+        verify(repository).insert(7, DATE, "ENTRADA", "2026-11-02 23:59:59");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"null,null,10", "91,0,10", "0,181,10", "10"})
+    void disabledGeofenceStillRequiresValidCoordinates(String values) {
+        service = new PunchService(repository, json, clock, false);
+        assertRejected(400, reading(values));
+    }
+
     @Test
     void midnightEntryIsNotRegisteredAgain() {
         when(repository.day(7, DATE, true)).thenReturn(List.of(row("ENTRADA", "00:00:00")));
@@ -322,7 +347,7 @@ class PunchServiceTest {
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
     void todayAndHistoryPreserveMidnightEntry(boolean complete) {
-        var service = new PunchService(repository, json, Clock.fixed(BEFORE_MIDNIGHT, ZoneOffset.UTC));
+        var service = new PunchService(repository, json, Clock.fixed(BEFORE_MIDNIGHT, ZoneOffset.UTC), true);
         when(repository.dashboard(5, DATE)).thenReturn(new Dashboard("Teste", true, "PROFESSOR",
                 "00:00:00", "04:00:00", "05:00:00", "09:00:00"));
         when(repository.activeLink(5, DATE, false)).thenReturn(7L);
