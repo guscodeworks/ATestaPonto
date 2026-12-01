@@ -13,7 +13,7 @@ function obterDadosExportacaoRelatorio() {
     report.filtros?.status ? `Status: ${report.filtros.status}` : null].filter(Boolean).join('; ') || 'Sem filtros nominais';
   const linhas = nominal ? report.items.map(item => [
     item.data_referencia.split('-').reverse().join('/'), item.ponto.funcionario.nome,
-    `${item.ponto.unidade_escolar_nome} / vínculo ${item.ponto.vinculo_funcional_id}`,
+    item.ponto.unidade_escolar_nome,
     ...horariosRelatorio(item), statusRelatorioTexto(item),
   ]) : report.diretorias.flatMap(department => [
     [department.diretoria_ensino_nome, department.resumo.total_funcionarios, department.resumo.presentes,
@@ -26,7 +26,7 @@ function obterDadosExportacaoRelatorio() {
     periodo: periodoRelatorioTexto(report), filtros,
     geradoPor: ADMIN?.nome || 'Administrador', geradoEm: new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' }),
     presentes: report.resumo.total_presencas, ausentes: report.resumo.total_ausencias,
-    colunas: nominal ? ['Data', 'Funcionário', 'Escola / vínculo', 'Entrada', 'Pausa', 'Retorno', 'Saída', 'Status']
+    colunas: nominal ? ['Data', 'Funcionário', 'Escola', 'Entrada', 'Pausa', 'Retorno', 'Saída', 'Status']
       : ['DRE / escola', 'Pessoas/dia', 'Presentes', 'Ausentes', 'Presença'],
     linhas,
   };
@@ -43,6 +43,22 @@ function textoPdf(value) {
   return `<${hex}>`;
 }
 
+function quebrarTextoPdf(valor, max) {
+  const linhas = [];
+  let atual = '';
+  for (let palavra of String(valor ?? '').split(/\s+/).filter(Boolean)) {
+    while (palavra.length > max) { // palavra maior que a coluna: única exceção em que quebra no meio
+      if (atual) { linhas.push(atual); atual = ''; }
+      linhas.push(palavra.slice(0, max));
+      palavra = palavra.slice(max);
+    }
+    const proxima = atual ? `${atual} ${palavra}` : palavra;
+    if (proxima.length > max) { linhas.push(atual); atual = palavra; } else atual = proxima;
+  }
+  if (atual || !linhas.length) linhas.push(atual);
+  return linhas;
+}
+
 function criarPdfRelatorio(relatorio) {
   const itens = relatorio.linhas.length ? relatorio.linhas : [relatorio.colunas.map((_coluna, index) => index ? '—' : 'Nenhum registro encontrado')];
   const paginas = [];
@@ -54,7 +70,7 @@ function criarPdfRelatorio(relatorio) {
   const blocos = [[]];
   let alturaPagina = 0;
   itens.forEach(item => {
-    const celulas = item.map((valor, index) => String(valor ?? '').match(new RegExp(`.{1,${colunas[index][2]}}`, 'gu')) || ['']);
+    const celulas = item.map((valor, index) => quebrarTextoPdf(valor, colunas[index][2]));
     const altura = Math.max(...celulas.map(celula => celula.length)) * 11 + 6;
     if (alturaPagina + altura > 390 && blocos.at(-1).length) { blocos.push([]); alturaPagina = 0; }
     blocos.at(-1).push({ celulas, altura });
@@ -65,9 +81,9 @@ function criarPdfRelatorio(relatorio) {
     const escrever = (fonte, tamanho, x, y, valor) => comandos.push(`BT /F${fonte} ${tamanho} Tf ${x} ${y} Td ${textoPdf(valor)} Tj ET`);
     const linha = (x1, y1, x2, y2, espessura = 0.5) => comandos.push(`${espessura} w ${x1} ${y1} m ${x2} ${y2} l S`);
 
-    comandos.push('0.05 0.18 0.38 rg', '36 536 770 28 re f', '1 1 1 rg');
+    comandos.push('0.0784 0.3137 0.9412 rg', '36 536 770 28 re f', '1 1 1 rg');
     escrever(2, 15, 50, 547, 'ATestaPonto | Relatório de frequência');
-    escrever(1, 9, 700, 547, `Página ${paginas.length + 1}`);
+    escrever(1, 9, 700, 547, `Página ${paginas.length + 1} de ${blocos.length}`);
     comandos.push('0 0 0 rg');
     escrever(2, 11, 36, 510, `Período: ${relatorio.periodo}`);
     escrever(1, 9, 36, 497, `Gerado por: ${relatorio.geradoPor} em ${relatorio.geradoEm} (Brasília)`);
@@ -139,12 +155,24 @@ function gerarPDF() {
 function criarHtmlImpressaoRelatorio(relatorio) {
   const linhas = relatorio.linhas.length ? relatorio.linhas.map(linha => `<tr>${linha.map(valor => `<td>${escapeHtml(String(valor))}</td>`).join('')}</tr>`).join('')
     : `<tr><td colspan="${relatorio.colunas.length}">Nenhum registro encontrado para o período.</td></tr>`;
+  const logo = escapeHtml(`${window.location.origin}/img/atestaponto-symbol.png`);
   return `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>Relatório de frequência</title><style>
-    @page { size: A4 landscape; margin: 14mm; } body { font: 11px Inter, Arial, sans-serif; color: #141414; margin: 0; }
-    h1 { font-size: 21px; } p { margin: 6px 0; } table { border-collapse: collapse; width: 100%; margin-top: 20px; }
-    th, td { border-bottom: 1px solid #E4E9F3; padding: 8px; text-align: left; } thead { display: table-header-group; }
-  </style></head><body><header><h1>Relatório de frequência</h1><p>Período: ${escapeHtml(relatorio.periodo)}</p>
-    <p>${escapeHtml(relatorio.filtros)}</p><p>Gerado por ${escapeHtml(relatorio.geradoPor)} em ${escapeHtml(relatorio.geradoEm)} (Brasília)</p>
+    @font-face { font-family: Inter; font-weight: 400 700; src: url("${escapeHtml(window.location.origin)}/assets/fonts/inter-latin-400-700.woff2") format("woff2"); }
+    @page { size: A4 landscape; margin: 14mm 14mm 18mm;
+      @bottom-left { content: "Gerado pelo ATestaPonto"; font: 9px Inter, Arial, sans-serif; color: #6B7280; }
+      @bottom-right { content: "Página " counter(page) " de " counter(pages); font: 9px Inter, Arial, sans-serif; color: #6B7280; } }
+    body { font: 11px Inter, Arial, sans-serif; color: #141414; margin: 0; }
+    .marca { display: flex; align-items: center; gap: 10px; padding-bottom: 10px; border-bottom: 3px solid #1450F0; }
+    .marca img { width: 40px; height: 40px; } .marca strong { font-size: 18px; color: #1450F0; }
+    h1 { font-size: 21px; margin: 14px 0 6px; } p { margin: 4px 0; color: #141414; }
+    table { border-collapse: collapse; width: 100%; margin-top: 16px; }
+    th, td { border: 1px solid #E4E9F3; padding: 7px 8px; text-align: left; }
+    th { background: #1450F0; color: #fff; font-weight: 600; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    tbody tr:nth-child(even) td { background: #F8F9FC; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    thead { display: table-header-group; } tr { break-inside: avoid; }
+  </style></head><body><header><div class="marca"><img src="${logo}" alt=""><strong>ATestaPonto</strong></div>
+    <h1>Relatório de frequência</h1><p>Período: ${escapeHtml(relatorio.periodo)}</p>
+    <p>${escapeHtml(relatorio.filtros)}</p><p>Emitido por ${escapeHtml(relatorio.geradoPor)} em ${escapeHtml(relatorio.geradoEm)} (Brasília)</p>
     <p>Presentes: ${relatorio.presentes} · Ausentes: ${relatorio.ausentes} (pessoas/dia; dias futuros fora dos totais)</p></header>
     <table><thead><tr>${relatorio.colunas.map(coluna => `<th>${escapeHtml(coluna)}</th>`).join('')}</tr></thead><tbody>${linhas}</tbody></table></body></html>`;
 }
