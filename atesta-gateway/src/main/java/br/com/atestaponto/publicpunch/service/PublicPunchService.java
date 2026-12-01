@@ -24,6 +24,7 @@ public class PublicPunchService {
     private final EmployeeCredentialsService credentials;
     private final PunchService punches;
     private final EmployeeJwt jwt;
+    private final EmployeeAccessSessions sessions;
     private final ObjectMapper json;
     private final int rounds;
     private final String invalidHash;
@@ -32,8 +33,8 @@ public class PublicPunchService {
         public InvalidLogin() { super(401, "UNAUTHORIZED", "CPF/email ou senha invalidos"); }
     }
     public PublicPunchService(EmployeeCredentialsService credentials, PunchService punches, EmployeeJwt jwt,
-            ObjectMapper json, Environment env) {
-        this.credentials = credentials; this.punches = punches; this.jwt = jwt; this.json = json;
+            EmployeeAccessSessions sessions, ObjectMapper json, Environment env) {
+        this.credentials = credentials; this.punches = punches; this.jwt = jwt; this.sessions = sessions; this.json = json;
         rounds = env.getProperty("BCRYPT_SALT_ROUNDS", Integer.class, 12);
         if (rounds < 10 || rounds > 15) throw new IllegalArgumentException("BCRYPT_SALT_ROUNDS invalido");
         invalidHash = hash("invalid-login-credential");
@@ -53,8 +54,9 @@ public class PublicPunchService {
         if (link.vinculo() == null) invalidLogin(req, employee.id());
         if (!safeId(link.vinculo().id()) || !safeId(link.vinculo().unidade_escolar_id())) throw credentialsUnavailable();
         boolean first = Boolean.TRUE.equals(employee.primeiro_acesso());
-        String token = jwt.issue(employee.id(), employee.senha_hash(), first);
         if (!first && !credential(() -> credentials.lastLogin(employeeId(employee.id()))).updated()) throw credentialsUnavailable();
+        String jti = first ? null : sessions.start(employee.id(), EmployeeJwt.seconds(jwt.expires(false)) * 1000);
+        String token = jwt.issue(employee.id(), employee.senha_hash(), first, jti);
         audit(first ? "funcionario_primeiro_acesso_validado" : "funcionario_login_sucesso", employee.id(), req, Map.of("login", "[REDACTED]"));
         var result = new LinkedHashMap<String, Object>();
         result.put("primeiro_acesso", first);
@@ -78,6 +80,7 @@ public class PublicPunchService {
         if (!claims.path("role").asText().toLowerCase(java.util.Locale.ROOT).equals("funcionario"))
             throw new PublicPunchException(403, "FORBIDDEN", "Acesso de funcionario obrigatorio");
         long id = jwt.id(claims, false);
+        sessions.requireCurrent(id, claims.path("jti").asText(null));
         String version = claims.path("credentialVersion").asText();
         if (!version.matches("[a-f0-9]{64}")) throw EmployeeJwt.denied("Sessao invalidada. Faca login novamente.");
         AuthenticationEmployee employee = checkedEmployee(credential(() -> credentials.tokenValidation(employeeId(id))).employee());

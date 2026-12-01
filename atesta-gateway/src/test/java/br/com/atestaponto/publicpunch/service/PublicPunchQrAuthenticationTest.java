@@ -30,7 +30,7 @@ class PublicPunchQrAuthenticationTest {
                 .thenReturn(0L);
 
         var service = new PublicPunchService(
-                credentials, punches, jwt, new ObjectMapper(), environment);
+                credentials, punches, jwt, mock(EmployeeAccessSessions.class), new ObjectMapper(), environment);
 
         var request = new MockHttpServletRequest("GET", "/api/pontos/hoje");
         request.setParameter("qr", "a".repeat(64));

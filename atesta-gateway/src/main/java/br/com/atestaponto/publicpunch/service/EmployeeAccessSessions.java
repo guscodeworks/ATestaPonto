@@ -56,6 +56,33 @@ public class EmployeeAccessSessions {
         prefix = namespace + ":ponto:spring-session:";
     }
 
+    /** Define o jti como a unica sessao do funcionario; o login anterior deixa de valer. */
+    public String start(long employeeId, long ttlMs) {
+        byte[] bytes = new byte[24]; random.nextBytes(bytes);
+        String jti = EmployeeJwt.encode(bytes), key = prefix + "employee-current:" + employeeId;
+        if (local) {
+            synchronized (sessions) {
+                sessions.values().removeIf(s -> s.expires() <= System.currentTimeMillis());
+                sessions.put(key, new Local(jti, System.currentTimeMillis() + ttlMs));
+            }
+        } else client().set(key, jti, SetParams.setParams().px(ttlMs));
+        return jti;
+    }
+
+    /** Fail-closed: jti ausente, diferente do atual ou Redis indisponivel recusa com 401. */
+    public void requireCurrent(long employeeId, String jti) {
+        String key = prefix + "employee-current:" + employeeId, current;
+        try {
+            if (local) {
+                Local value = sessions.get(key);
+                current = value == null || value.expires() <= System.currentTimeMillis() ? null : value.value();
+            } else current = client().get(key);
+        } catch (RuntimeException unavailable) { current = null; }
+        if (jti == null || current == null || !MessageDigest.isEqual(
+                jti.getBytes(StandardCharsets.UTF_8), current.getBytes(StandardCharsets.UTF_8)))
+            throw new PublicPunchException(401, "SESSAO_ENCERRADA", "Sessao encerrada. Faca login novamente.");
+    }
+
     public Snapshot recovery(HttpServletRequest request) {
         String sid = sid(request, "ATESTA_RECOVERY_SESSION");
         Snapshot stored = sid == null ? null : read(sid);

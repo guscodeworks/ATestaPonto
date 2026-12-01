@@ -31,7 +31,7 @@ class PublicPunchServiceFirstAccessTest {
     private final EmployeeCredentialsRepository repository = mock(EmployeeCredentialsRepository.class);
     private static final String HASH = "$2b$10$" + "a".repeat(53);
     private final PublicPunchService service = new PublicPunchService(new EmployeeCredentialsService(repository, jwt), mock(PunchService.class),
-            jwt, json, new MockEnvironment().withProperty("BCRYPT_SALT_ROUNDS", "10"));
+            jwt, mock(EmployeeAccessSessions.class), json, new MockEnvironment().withProperty("BCRYPT_SALT_ROUNDS", "10"));
     private final PublicPunchErrors errors = new PublicPunchErrors(new MockEnvironment());
 
     private Object change() throws Exception {

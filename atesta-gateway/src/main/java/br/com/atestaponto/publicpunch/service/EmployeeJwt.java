@@ -37,12 +37,14 @@ public class EmployeeJwt {
         try { return HexFormat.of().formatHex(mac(secret, json.writeValueAsBytes(java.util.List.of("employee-credential-v1", Long.toString(id), hash)), "HmacSHA256")); }
         catch (java.io.IOException e) { throw new IllegalStateException(e); }
     }
-    public String issue(long id, String hash, boolean first) {
+    public String issue(long id, String hash, boolean first) { return issue(id, hash, first, null); }
+    public String issue(long id, String hash, boolean first, String jti) {
         var claims = new LinkedHashMap<String, Object>();
         claims.put("sub", Long.toString(id));
         claims.put("credentialVersion", version(id, hash));
         if (first) claims.put("purpose", "primeira_troca_senha");
         else claims.put("role", "funcionario");
+        if (jti != null) claims.put("jti", jti);
         long now = Instant.now().getEpochSecond();
         claims.put("iat", now); claims.put("exp", now + seconds(expires(first)));
         try {
