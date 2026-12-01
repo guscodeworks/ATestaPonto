@@ -193,6 +193,11 @@ app.use("/auth/govbr", adminSessionMiddleware, govbrAuthRoutes);
 
 function sendView(res, relativePath) {
   res.set(noCacheHtmlHeaders);
+  // Formulários POST de logout precisam preservar Origin para CORS e CSRF.
+  // same-origin mantém o Referer restrito às navegações dentro do próprio site.
+  if (relativePath.startsWith("admin/")) {
+    res.set("Referrer-Policy", "same-origin");
+  }
   res.sendFile(path.join(viewsRoot, relativePath));
 }
 
